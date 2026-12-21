@@ -1,4 +1,5 @@
-// Courses, themes, plans, tests, challenges and achievements
+import { fmtTime } from './util.js';
+// Courses, themes, workouts, tests, challenges and achievements
 // Bike courses: profile = [[km, elevation m]]. Row courses: waves = [[km, intensity 0..1]].
 // level = player level needed to unlock (1 = open from the start).
 // maxGrade = steepest real ramp on the course (caps false walls in the height data; default 15%).
@@ -106,39 +107,13 @@ export const WORKOUTS = {
   recovery: m => W(`Recovery ${m} min`, 'Recovery', [[m * 60, 0.5]], 'Very easy spin to flush the legs.'),
   pyramid: () => W('Pyramid', 'Mixed', [[480, 0.58], [60, 1], [60, 0.5], [120, 1], [120, 0.5], [180, 1], [180, 0.5], [120, 1], [120, 0.5], [60, 1], [300, 0.5]], 'Up and down the ladder at threshold.'),
   overunder: n => W(`Over-Unders ${n}×9`, 'Threshold', [[540, 0.6], ...rep(n, [[120, 0.92], [60, 1.08], [120, 0.92], [60, 1.08], [120, 0.92], [60, 1.08], [240, 0.5]]), [300, 0.5]], 'Surge over threshold, recover just under it. Teaches you to race.'),
+  // used by the training plans: pct = goal effort as a share of today's threshold
+  goalpow: (n, m, pct) => W(`Goal Power ${n}×${m}`, 'Goal pace', [[600, 0.6], ...rep(n, [[m * 60, pct], [300, 0.5]]), [300, 0.5]], 'Blocks at the power your goal needs, so it feels familiar on the day.'),
+  race2k: (n, m, pct, goal) => { const s = Math.round(m / 2000 * goal / 5) * 5; return W(`2K Race Pace ${n}×${fmtTime(s)}`, 'Goal pace', [[600, 0.6], ...rep(n, [[s, m > 800 ? pct * 0.95 : pct], [s + 60, 0.45]]), [300, 0.5]], `Pieces of roughly ${m} m at ${m > 800 ? 'just under ' : ''}your goal 2K power.`); },
+  build: (n, m) => W(`Build-Up ${n}×${m} min`, 'Beginner', [[120, 0.45], ...rep(n, [[m * 60, 0.65], [60, 0.45]]), [120, 0.45]], 'Steady blocks with one easy minute between them.'),
+  openers: () => W('Openers 30 min', 'Taper', [[600, 0.55], ...rep(4, [[60, 1], [120, 0.5]]), [480, 0.5]], 'Easy, with four short wake-up efforts. Keeps you sharp and rested for goal day.'),
 };
 function rep(n, a) { const o = []; for (let i = 0; i < n; i++) o.push(...a); return o; }
-
-// Plans: weeks, then a function (week, totalWeeks) => array of workout calls
-export const PLANS = [
-  { id: 'base', name: 'Aerobic Base Builder', goal: 'Long-term strength & endurance', weeks: 12, perWeek: 4, level: 'All levels',
-    desc: 'A classic winter base: mostly zone 2, some tempo and strength, building volume by 10% a week with an easy week every fourth.',
-    gen: (w) => { const r = w % 4 === 0, m = Math.round(45 + w * 4); return r ? [['recovery', 30], ['endurance', 45], ['tempo', 2]] : [['endurance', m], ['tempo', Math.min(4, 2 + (w >> 2))], ['strength', Math.min(5, 3 + (w >> 2))], ['endurance', m + 20]]; } },
-  { id: 'burn', name: 'Fat Loss & Fitness', goal: 'Burn calories & lose weight', weeks: 8, perWeek: 5, level: 'Beginner–intermediate',
-    desc: 'Long fat-burning sessions plus HIIT for afterburn. Pair it with a modest calorie deficit.',
-    gen: (w) => [['fatburn', 40 + w * 4], ['hiit', Math.min(12, 6 + w)], ['fatburn', 50 + w * 3], ['pyramid'], ['fatburn', 60 + w * 4]] },
-  { id: 'ftp', name: 'FTP Booster', goal: 'Raise your threshold power', weeks: 6, perWeek: 4, level: 'Intermediate',
-    desc: 'Sweet spot and threshold blocks to push your FTP up, with a re-test at the end.',
-    gen: (w, n) => w === n ? [['recovery', 30], ['endurance', 45], ['test', 'ftp20']] : [['sweetspot', Math.min(5, 2 + w >> 0)], ['endurance', 60], ['threshold', w < 3 ? 2 : 3], ['overunder', w < 4 ? 2 : 3]] },
-  { id: 'climb', name: "Climber's Program", goal: 'Get faster up the mountains', weeks: 10, perWeek: 4, level: 'Intermediate–advanced',
-    desc: 'Long threshold climbs, low-cadence strength and VO2 efforts, finishing on Alpe d’Huez.',
-    gen: (w, n) => w === n ? [['recovery', 40], ['vo2', 4], ['course', 'alpe']] : [['strength', Math.min(6, 3 + (w >> 1))], ['threshold', w < 5 ? 2 : 3], ['vo2', Math.min(6, 3 + (w >> 1))], ['course', ['boxhill', 'calobra', 'trollstigen', 'tourmalet'][w % 4]]] },
-  { id: 'row2k', name: '2K Row Ready', goal: 'Your best 2,000 m', weeks: 8, perWeek: 4, level: 'All levels',
-    desc: 'Steady state, rate-capped pieces and race-pace intervals, ending with a 2K test.',
-    gen: (w, n) => w === n ? [['recovery', 25], ['vo2', 3], ['test', 'row2k']] : [['endurance', 40 + w * 3], ['vo2', Math.min(7, 4 + (w >> 1))], ['threshold', 2], ['course', ['henley', 'dorney', 'rotsee', 'bled'][w % 4]]] },
-  { id: 'c2', name: 'Couch to 30 Minutes', goal: 'Start from zero', weeks: 4, perWeek: 3, level: 'Beginner',
-    desc: 'Gentle sessions that build to 30 minutes of continuous exercise.',
-    gen: (w) => [['recovery', 12 + w * 4], ['endurance', 16 + w * 4], ['recovery', 15 + w * 4]] },
-  { id: 'gran', name: 'Gran Fondo / 100 km Prep', goal: 'Ride a long sportive', weeks: 16, perWeek: 4, level: 'Intermediate',
-    desc: 'Long weekend rides building to 4 hours, with tempo and sweet spot midweek.',
-    gen: (w) => { const r = w % 4 === 0; return r ? [['recovery', 40], ['endurance', 60], ['tempo', 2]] : [['sweetspot', Math.min(4, 2 + (w >> 2))], ['endurance', 60], ['tempo', Math.min(4, 2 + (w >> 3))], ['endurance', Math.min(240, 90 + w * 10)]]; } },
-  { id: 'hybrid', name: 'Hybrid Strength Endurance', goal: 'Rowing + cycling all-rounder', weeks: 12, perWeek: 5, level: 'Intermediate',
-    desc: 'Alternates bike and rower sessions for whole-body fitness: strength pieces, intervals and long steady work.',
-    gen: (w) => [['strength', 4], ['endurance', 45 + w * 2], ['hiit', 8], ['sweetspot', 3], ['course', ['boatrace', 'richmond', 'charles', 'kwaremont'][w % 4]]] },
-  { id: 'sprint', name: 'Sprint Power', goal: 'Explosive top-end power', weeks: 6, perWeek: 3, level: 'Advanced',
-    desc: 'Neuromuscular sprints and VO2 work. Short sessions, maximum effort.',
-    gen: (w) => [['sprint', 6 + w], ['vo2', 4 + (w >> 1)], ['endurance', 50]] },
-];
 
 export const TESTS = [
   { id: 'ramp', name: 'Ramp Test', machine: 'bike', dur: '15–25 min', desc: 'Power rises 20 W every minute until you can’t hold it. Estimates FTP as 75% of your best minute. The quickest way to find your starting point.' },

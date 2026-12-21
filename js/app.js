@@ -7,8 +7,9 @@ import { makeCyclist, makeRower } from './avatars.js';
 import { Devices } from './ble.js';
 import { buildStandalone, importBundledSave } from './standalone.js';
 import { S, loadLocal, connectDB, save, defaultSave, U } from './store.js';
-import { COURSES, PLANS, WORKOUTS, TESTS, ACHIEVEMENTS, CHALLENGE_POOL, CUSTOM, RIVALS, streak } from './data.js';
+import { COURSES, WORKOUTS, TESTS, ACHIEVEMENTS, CHALLENGE_POOL, CUSTOM, RIVALS, streak } from './data.js';
 import * as SIM from './sim.js';
+import { PLANS, workoutOf, newPlan, ensurePlan, setTarget, planStatus, completeSession, goalOf, goalRange, parseGoal } from './plans.js';
 import { clamp, lerp, esc, fmtTime, todayStr, weekStart, hashStr } from './util.js';
 
 const $ = id => document.getElementById(id);
@@ -123,7 +124,7 @@ function go(s) {
 function featured() { const last = D().history[0]; return course(last?.course) || course(machine() === 'row' ? 'bled' : 'alpe'); }
 
 function home(P) {
-  const h = D().history, m = machine(), plan = D().plan && PLANS.find(p => p.id === D().plan.id), next = plan && nextPlanSession();
+  const h = D().history, m = machine(), ps = planState();
   const wk = weekTotals();
   P.innerHTML = `<div class="hero"><p class="k">${new Date().toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' })}</p>
     <h1>Ride the Alps.<br>Row the Thames.</h1>
@@ -137,7 +138,7 @@ function home(P) {
     <div class="row"><div class="seg" id="mSeg"><button data-m="bike" class="${m === 'bike' ? 'on' : ''}">Wattbike / bike</button><button data-m="row" class="${m === 'row' ? 'on' : ''}">Rowing machine</button></div>
       <button class="btn sm" data-act="connect">${dev.trainer || dev.rower ? 'Devices' : 'Connect Bluetooth'}</button></div>
     <p class="note">Target power: <b>${thr(m)} W</b> threshold on the ${m === 'row' ? 'rower' : 'bike'}${D().profile.ftp || D().profile.rowFtp ? '' : ' (estimated from your profile — take a test for an exact figure)'}.</p>
-    ${next ? `<h2 class="sec">Up next · ${esc(plan.name)}</h2>${sessionRow(next, true)}` : `<h2 class="sec">Training plans</h2><p class="sub" style="margin-top:0">Pick a plan for structured weeks: base strength, fat loss, FTP, climbing, 2K rowing and more.</p><button class="btn sm" data-act="train">Browse plans</button>`}
+    ${ps ? `<h2 class="sec">${ps.next ? 'Up next' : 'Plan complete'} · ${esc(ps.def.name)}</h2>${goalBar(ps)}${ps.next ? sessionRow(ps.next, true) : '<button class="btn sm" data-act="train">See your result</button>'}` : `<h2 class="sec">Training plans</h2><p class="sub" style="margin-top:0">Pick a plan for structured weeks: base strength, fat loss, FTP, climbing, 2K rowing and more.</p><button class="btn sm" data-act="train">Browse plans</button>`}
     <h2 class="sec">This week</h2>
     <div class="grid g3">
       <div class="stat"><b>${fmtU(U.dist(wk.dist, 1))}</b><span>distance</span></div>
@@ -209,40 +210,71 @@ function courseDetail(c) {
 }
 
 // ---------- training: plans + workouts ----------
-function planWeeks(plan) { const out = []; for (let w = 1; w <= plan.weeks; w++) out.push(plan.gen(w, plan.weeks)); return out; }
 function itemInfo(it) {
   const [k, a] = it;
-  if (k === 'course') { const c = course(a); return { name: c.name, sub: `${c.type === 'row' ? 'Row' : 'Ride'} · ${fmtU(U.dist(c.dist * 1000))}${unlocked(c) ? '' : ' · unlocks at level ' + c.level}`, kind: 'course' }; }
+  if (k === 'course') { const c = course(a); return { name: c.name, sub: `${c.type === 'row' ? 'Row' : 'Ride'} · ${fmtU(U.dist(c.dist * 1000))}`, kind: 'course' }; }
   if (k === 'test') { const t = TESTS.find(x => x.id === a); return { name: t.name, sub: 'Fitness test · ' + t.dur, kind: 'test' }; }
-  const w = WORKOUTS[k](a); const mins = Math.round(w.steps.reduce((s, x) => s + x[0], 0) / 60); return { name: w.name, sub: `${w.kind} · ${mins} min · ${w.desc}`, kind: 'workout' };
+  const w = workoutOf(it); const mins = Math.round(w.steps.reduce((s, x) => s + x[0], 0) / 60); return { name: w.name, sub: `${w.kind} · ${mins} min · ${w.desc}`, kind: 'workout' };
 }
-function planState() { const p = D().plan; if (!p) return null; const days = Math.floor((new Date(todayStr()) - new Date(p.start)) / 864e5); return { ...p, week: Math.max(1, Math.floor(days / 7) + 1) }; }
-function nextPlanSession() {
-  const ps = planState(); if (!ps) return null; const plan = PLANS.find(x => x.id === ps.id); const weeks = planWeeks(plan);
-  for (let w = 1; w <= plan.weeks; w++) for (let i = 0; i < weeks[w - 1].length; i++) if (!ps.done?.[`${w}-${i}`]) return { w, i, it: weeks[w - 1][i] };
-  return null;
+function planState() { const p = ensurePlan(D(), machine()); return p && { p, ...planStatus(p, D()) }; }
+function goalBar(ps) {
+  const { p, g } = ps, est = !g.total && !Object.keys(p.done).length;
+  return `<div class="goal"><div class="row"><span><b>${g.fmt(p.from)}</b>start${est ? ' (estimate)' : ''}</span><span><b>${g.fmt(ps.now)}</b>now</span><span><b>${g.fmt(p.target)}</b>target</span></div><div class="prog" role="progressbar" aria-label="Progress to goal" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(ps.frac * 100)}"><i style="width:${ps.frac * 100}%"></i></div><p>${esc(g.label)}${ps.hit ? ' · target reached!' : ps.check ? ` · ${ps.check.tag === 'Goal day' ? 'goal day' : 'next test'} in week ${ps.check.w}` : ''}</p></div>`;
 }
-function sessionRow(s, big) { const inf = itemInfo(s.it), done = D().plan?.done?.[`${s.w}-${s.i}`]; return `<div class="sess ${done ? 'done' : ''}"><span class="dot">${done ? '✓' : ''}</span><div class="t"><b>${esc(inf.name)}</b><span>Week ${s.w} · ${esc(inf.sub)}</span></div><button class="btn sm ${big ? 'pri' : ''}" data-plansess='${JSON.stringify(s)}'>${done ? 'Again' : 'Start'}</button></div>`; }
+function sessionRow(s, big) { const inf = itemInfo(s.it), done = D().plan?.done?.[`${s.w}-${s.i}`]; return `<div class="sess ${done ? 'done' : ''}"><span class="dot">${done ? '✓' : ''}</span><div class="t"><b>${s.tag ? `${s.tag}: ` : ''}${esc(inf.name)}</b><span>Week ${s.w} · ${esc(inf.sub)}</span></div><button class="btn sm ${big ? 'pri' : ''}" data-plansess='${JSON.stringify({ w: s.w, i: s.i, it: s.it })}'>${done ? 'Again' : 'Start'}</button></div>`; }
 function launchPlanSession(s) {
-  const [k, a] = s.it, ref = { w: s.w, i: s.i };
-  if (k === 'course') { const c = course(a); if (!unlocked(c)) { toast(`${c.name} unlocks at level ${c.level}`); return; } preRide({ course: c, mode: 'course', difficulty: 0.8, planRef: ref }); }
+  const [k, a, pace] = s.it, ref = { w: s.w, i: s.i };
+  // courses in a plan are open whatever the rider's level, so a plan never gets stuck
+  if (k === 'course') preRide({ course: course(a), mode: 'course', difficulty: pace || 0.8, planRef: ref });
   else if (k === 'test') startTest(a, ref);
-  else pickWorkoutCourse(WORKOUTS[k](a), ref);
+  else pickWorkoutCourse(workoutOf(s.it), ref);
+}
+// choose the target, for a new plan or the current one
+function goalDialog(p, isNew, done) {
+  const def = PLANS.find(x => x.id === p.id), g = goalOf(def), { s, r } = goalRange(p, D());
+  const lo = g.fmt(r[0]), hi = g.fmt(r[1]), val = v => g.time ? fmtTime(v) : Math.round(v);
+  modal(`<h2>${isNew ? 'Set your goal' : 'Change your goal'}</h2><p class="sub">${esc(def.name)} · ${def.weeks} weeks</p>
+    ${g.total ? '' : `<p>Starting point: <b>${g.fmt(p.from)}</b></p>`}
+    <div class="field"><label for="gt">${esc(g.label)} (${g.unit})</label><input id="gt" ${g.time ? '' : 'inputmode="numeric"'} value="${val(p.target)}"></div>
+    <p class="note">Suggested: <b>${g.fmt(s)}</b>${g.total ? '' : `, a realistic gain for your level in ${def.weeks} weeks`}. You can pick anything from ${lo} to ${hi}.${isNew && !g.total ? ' If your starting point is an estimate, the test in week 1 replaces it, and the suggested target moves with it.' : ''}</p>
+    ${isNew && def.machine && def.machine !== machine() ? `<p class="note">This plan is for the ${def.machine === 'row' ? 'rowing machine' : 'bike'}. ${dev.trainer || dev.rower ? 'Connect it before you start.' : 'Your machine will be switched to it.'}</p>` : ''}
+    <p id="gerr" role="alert" style="color:var(--acc)"></p>
+    <div class="row"><button class="btn pri" id="gy">${isNew ? 'Start plan' : 'Save goal'}</button><button class="btn" id="gn">Cancel</button></div>`, b => {
+    b.querySelector('#gn').onclick = closeModal;
+    b.querySelector('#gy').onclick = () => {
+      const v = parseGoal(g, b.querySelector('#gt').value);
+      // the field shows whole numbers, so an untouched value counts as the current target
+      const same = b.querySelector('#gt').value === String(val(p.target));
+      if (!same && !(v >= Math.floor(r[0]) && v <= Math.ceil(r[1]))) { b.querySelector('#gerr').textContent = `Enter a target from ${lo} to ${hi}.`; return; }
+      setTarget(p, D(), same ? p.target : v); closeModal(); done(p);
+    };
+  });
+}
+function startPlan(id) {
+  goalDialog(newPlan(id, D(), machine()), true, p => {
+    D().plan = p; if (planState().def.machine) D().settings.machine = p.machine;
+    save(); renderTop(); go('train'); toast('Plan started. Week 1 is ready');
+  });
 }
 function train(P) {
-  const ps = planState(), plan = ps && PLANS.find(x => x.id === ps.id);
-  let html = `<h1 style="font-size:40px">Train</h1><p class="sub">Structured plans from 4 to 16 weeks, plus single workouts. Every target is a percentage of your threshold, so the same plan works on the bike and the rower.</p>`;
+  const ps = planState(), plan = ps?.def;
+  let html = `<h1 style="font-size:40px">Train</h1><p class="sub">Pick a plan, set a target, and each week builds towards it. Every effort is a percentage of your threshold, so sessions get harder as your tests improve.</p>`;
   if (plan) {
-    const weeks = planWeeks(plan), doneN = Object.keys(ps.done || {}).length, total = weeks.flat().length;
-    html += `<div class="card" style="margin-bottom:16px"><span class="tag">Week ${Math.min(ps.week, plan.weeks)} of ${plan.weeks}</span><h3>${esc(plan.name)}</h3><p>${esc(plan.goal)}</p><div class="prog" style="margin:12px 0 6px"><i style="width:${doneN / total * 100}%"></i></div><p>${doneN} of ${total} sessions done</p>
-      ${weeks.map((wk, wi) => `<details ${wi + 1 === Math.min(ps.week, plan.weeks) ? 'open' : ''}><summary>Week ${wi + 1}${(wi + 1) % 4 === 0 && ['base', 'gran'].includes(plan.id) ? ' · recovery week' : ''}</summary><div class="wk">${wk.map((it, i) => sessionRow({ w: wi + 1, i, it })).join('')}</div></details>`).join('')}
-      <div class="row" style="margin-top:12px"><button class="btn sm" data-quit>Leave plan</button></div></div>`;
+    const cur = ps.next?.w ?? plan.weeks, road = [];
+    for (const w of ps.weeks) { const l = road.at(-1); if (l?.phase === w.phase) { l.to = w.w; } else road.push({ phase: w.phase, from: w.w, to: w.w }); }
+    html += `<div class="card" style="margin-bottom:16px"><span class="tag">${ps.next ? `Week ${cur} of ${plan.weeks}` : 'Complete'}</span><h3>${esc(plan.name)}</h3><p>${esc(plan.goal)}</p>${goalBar(ps)}
+      ${ps.next ? '' : `<p class="note">${ps.hit ? `You did it: ${ps.g.fmt(ps.now)} against a target of ${ps.g.fmt(ps.p.target)}.` : `You finished every session and reached ${ps.g.fmt(ps.now)}. The target was ${ps.g.fmt(ps.p.target)}.`} Start again to set a new target from where you are now.</p><div class="row" style="margin-top:12px"><button class="btn sm pri" data-plan="${plan.id}">Set my next goal</button></div>`}
+      <div class="road">${road.map(x => `<span class="${cur > x.to || !ps.next ? 'past' : cur >= x.from ? 'on' : ''}" style="flex-grow:${x.to - x.from + 1}"><b>${esc(x.phase)}</b>${x.from === x.to ? `Week ${x.from}` : `Weeks ${x.from}–${x.to}`}</span>`).join('')}</div>
+      <p>${ps.done} of ${ps.total} sessions done${ps.next && ps.behind ? ` · ${ps.behind} behind schedule. Carry on from the next one, there’s no need to double up` : ''}</p>
+      ${ps.weeks.map(wk => `<details ${wk.w === cur ? 'open' : ''}><summary>Week ${wk.w} · ${esc(wk.phase)}${wk.items.every(s => ps.p.done[`${s.w}-${s.i}`]) ? ' ✓' : ''}</summary><p style="margin:0 0 8px">${esc(wk.focus)}</p><div class="wk">${wk.items.map(s => sessionRow(s, s.w === ps.next?.w && s.i === ps.next.i)).join('')}</div></details>`).join('')}
+      <div class="row" style="margin-top:12px">${ps.next ? '<button class="btn sm" data-goal>Change goal</button>' : ''}<button class="btn sm" data-quit>Leave plan</button></div></div>`;
   }
-  html += `<h2 class="sec">${plan ? 'Other plans' : 'Plans'}</h2><div class="grid">${PLANS.filter(p => p.id !== plan?.id).map(p => `<div class="card"><span class="tag">${p.weeks} weeks</span><h3>${esc(p.name)}</h3><p style="color:var(--ink)">${esc(p.goal)}</p><p>${esc(p.desc)}</p><p>${p.perWeek} sessions a week · ${esc(p.level)}</p><button class="btn sm pri" style="margin-top:10px" data-plan="${p.id}">Start plan</button></div>`).join('')}</div>
+  html += `<h2 class="sec">${plan ? 'Other plans' : 'Plans'}</h2><div class="grid">${PLANS.filter(p => p.id !== plan?.id).map(p => `<div class="card"><span class="tag">${p.weeks} weeks</span><h3>${esc(p.name)}</h3><p style="color:var(--ink)">${esc(p.goal)}</p><p>${esc(p.desc)}</p><p>Goal: ${esc(goalOf(p).label.toLowerCase().replace('alpe d’huez', 'Alpe d’Huez'))}</p><p>Up to ${p.perWeek} sessions a week · ${esc(p.level)}</p><button class="btn sm pri" style="margin-top:10px" data-plan="${p.id}">Set goal and start</button></div>`).join('')}</div>
     <h2 class="sec">Single workouts</h2><div class="grid">${[['endurance', 60], ['fatburn', 45], ['tempo', 3], ['sweetspot', 3], ['threshold', 2], ['overunder', 3], ['vo2', 5], ['hiit', 10], ['sprint', 8], ['strength', 4], ['pyramid'], ['recovery', 30]].map(([k, a]) => { const w = WORKOUTS[k](a); return `<button class="card" data-wo='${JSON.stringify([k, a])}'><span class="tag">${w.kind}</span><h3>${esc(w.name)}</h3><p>${Math.round(w.steps.reduce((s, x) => s + x[0], 0) / 60)} min · ${esc(w.desc)}</p>${workoutBars(w)}</button>`; }).join('')}</div>`;
   P.innerHTML = html;
   P.onclick = e => {
-    const pl = e.target.closest('[data-plan]'); if (pl) { D().plan = { id: pl.dataset.plan, start: todayStr(), done: {} }; save(); train(P); toast('Plan started — week 1 is ready'); return; }
+    const pl = e.target.closest('[data-plan]'); if (pl) { startPlan(pl.dataset.plan); return; }
+    if (e.target.closest('[data-goal]')) { goalDialog(D().plan, false, () => { save(); train(P); toast('Goal updated'); }); return; }
     if (e.target.closest('[data-quit]')) { modal(`<h2>Leave this plan?</h2><p class="sub">Your finished sessions stay in your history.</p><div class="row"><button class="btn pri" id="yq">Leave plan</button><button class="btn" id="nq">Keep going</button></div>`, b => { b.querySelector('#yq').onclick = () => { D().plan = null; save(); closeModal(); train(P); }; b.querySelector('#nq').onclick = closeModal; }); return; }
     const ps2 = e.target.closest('[data-plansess]'); if (ps2) { launchPlanSession(JSON.parse(ps2.dataset.plansess)); return; }
     const wo = e.target.closest('[data-wo]'); if (wo) { const [k, a] = JSON.parse(wo.dataset.wo); pickWorkoutCourse(WORKOUTS[k](a)); }
@@ -530,7 +562,7 @@ function stepRide(dt) {
   if (R.finished) me.v *= Math.exp(-dt * 0.5);
   me.d += me.v * dt;
   // loop long workouts
-  if ((R.mode === 'workout' || (R.mode === 'test' && !R.testDist)) && me.d > path.L - 20) { me.d -= path.L - 40; for (const r of R.rivals) r.d -= path.L - 40; if (world.R) world.updateReal({ d: me.d }, true); else world.rebuild(me.d, true); world.camInit = false; }
+  if ((R.mode === 'workout' || (R.mode === 'test' && !R.testDist)) && me.d > path.L - 20) { me.d -= path.L - 40; R.looped = (R.looped || 0) + path.L - 40; for (const r of R.rivals) r.d -= path.L - 40; if (world.R) world.updateReal({ d: me.d }, true); else world.rebuild(me.d, true); world.camInit = false; }
   me.kcal += SIM.kcalFor(P, dt, R.m);
   // trainer resistance
   R.ctrlT -= dt;
@@ -578,7 +610,7 @@ function renderHUD() {
   if (H.hr) t += tile(`Heart rate${hz ? ' · Z' + hz : ''}`, me.hr || '—', 'bpm', '', hz ? `style="border-bottom:4px solid ${SIM.ZONE_COLORS[hz]}"` : '');
   if (H.cad) t += tile(R.m === 'row' ? 'Stroke rate' : 'Cadence', Math.round(me.cad), R.m === 'row' ? 'spm' : 'rpm');
   if (H.speed) t += row ? tile('Split', ...U.pace(me.v)) : tile('Speed', ...U.speed(me.v));
-  if (H.dist) t += R.mode === 'workout' ? tile('Distance', ...U.dist(me.d)) : (row ? tile('To go', ...U.shortDist(left)) : tile('To go', ...U.dist(left)));
+  if (H.dist) t += R.mode === 'workout' ? tile('Distance', ...U.dist(me.d + (R.looped || 0))) : (row ? tile('To go', ...U.shortDist(left)) : tile('To go', ...U.dist(left)));
   if (H.time) t += tile(R.workout && !R.workout.ramp ? 'Time left' : 'Time', R.workout && !R.workout.ramp ? fmtTime(workoutTotal(R.workout) - R.t) : fmtTime(R.t), '');
   if (H.kcal) t += tile('Burned', ...U.energy(me.kcal));
   if (H.grade) t += row ? tile('Water', waveName(path.wave(me.d)), '') : tile('Gradient', (path.grade(me.d) * 100).toFixed(1), '%');
@@ -657,6 +689,7 @@ function finishRide(complete) {
   R.finished = true; R.finishT = R.t; const me = R.me, c = R.c, d = D();
   const a = SIM.analyse(R.rec, d.profile, R.mThr);
   const goal = R.testDist || R.path.L, reached = me.d >= goal - 1;
+  const dist = me.d + (R.looped || 0); // long workouts loop the course
   const time = R.t, kind = R.kind, finishedCourse = (R.mode === 'course' || R.testDist) && reached;
   const pos = finishedCourse && R.rivals.length ? 1 + R.rivals.filter(r => r.finish != null && r.finish < time).length : 0;
   let pr = false, prev = d.prs[c.id];
@@ -681,15 +714,22 @@ function finishRide(complete) {
   let xp = Math.round(kj * 0.6 + R.t / 60 * 4 + (complete ? 50 : 0) + (pr ? 100 : 0) + (pos === 1 ? 50 : 0));
   const entry = {
     id: Date.now().toString(36), ts: Date.now(), date: todayStr(), course: c.id, name: R.workout ? `${R.workout.name} · ${c.name}` : R.mode === 'test' ? `${TESTS.find(t => t.id === R.test).name}` : c.name,
-    mode: R.mode, kind, machine: R.m, cross: kind !== R.m, dur: Math.round(R.t), dist: Math.round(me.d), kcal: Math.round(me.kcal), finished: !!(finishedCourse || (R.workout && complete)),
+    mode: R.mode, kind, machine: R.m, cross: kind !== R.m, dur: Math.round(R.t), dist: Math.round(dist), kcal: Math.round(me.kcal), finished: !!(finishedCourse || (R.workout && complete)),
     pos, of: R.rivals.length + 1, pr, ...a, best: undefined,
     series: { p: downs(R.rec.map(x => x.p), 120), h: downs(R.rec.map(x => x.hr), 120) },
   };
+  let planNote = '';
   if (R.t > 60) {
     d.history.unshift(entry); if (d.history.length > 400) d.history.length = 400;
     d.totals.dist += entry.dist; d.totals.time += entry.dur; d.totals.kcal += entry.kcal; d.totals.climb += a.climb; d.totals.sessions++;
     for (const w in a.best) d.bests[w] = Math.max(d.bests[w] || 0, a.best[w]);
-    if (R.planRef && d.plan) { d.plan.done = d.plan.done || {}; d.plan.done[`${R.planRef.w}-${R.planRef.i}`] = entry.id; }
+    if (R.planRef && ensurePlan(d, R.m)) {
+      // only sessions that were really done count towards the goal
+      if (complete || (R.workout && !R.workout.ramp && R.t >= workoutTotal(R.workout) * 0.8)) {
+        completeSession(d.plan, d, R.planRef, entry.id); const ps = planState();
+        planNote = ps.next ? `Plan session done · ${ps.g.label}: ${ps.g.fmt(ps.now)}, target ${ps.g.fmt(ps.p.target)}` : `Plan complete! ${ps.g.label}: ${ps.g.fmt(ps.now)}, target ${ps.g.fmt(ps.p.target)}${ps.hit ? '. Goal reached!' : ''}`;
+      } else planNote = 'Ended early, so this session is still open in your plan.';
+    }
     const chAfter = weeklyChallenges().filter(ch => weekTotals()[ch.key] >= ch.goal).length; xp += (chAfter - chBefore) * 250;
     d.xp += xp;
   }
@@ -697,9 +737,10 @@ function finishRide(complete) {
   const after = level(), newC = COURSES.filter(x => x.level > before && x.level <= after);
   const T = (k, v) => `<div class="stat"><b>${v}</b><span>${k}</span></div>`;
   setTimeout(() => modal(`<p class="k">${finishedCourse ? 'Finished' : 'Session complete'}${pos ? ` · ${ordinal(pos)} of ${R.rivals.length + 1}` : ''}</p><h2 style="font-size:40px">${esc(entry.name)}</h2>
-    ${pr ? `<p class="note" style="color:#fff;background:#ff5a3630">New personal record: ${fmtTime(time, true)}${prev ? ` (${(prev.time - time).toFixed(1)} s faster)` : ''}</p>` : prev && finishedCourse ? `<p class="note">Record ${fmtTime(prev.time, true)} · you were ${(time - prev.time).toFixed(1)} s slower</p>` : ''}
-    ${testRes ? `<p class="note" style="color:#fff">${esc(testRes.note)}</p>` : ''}
-    <div class="grid g3">${T('Time', fmtTime(time))}${T('Distance', fmtU(U.dist(me.d)))}${T('Avg power', a.avgP + ' W')}${T('Normalised', a.np + ' W')}${T('Max power', a.maxP + ' W')}${T('Avg HR', (a.avgHR || '—') + ' bpm')}${T('Energy', fmtU(U.energy(me.kcal)))}${T(kind === 'row' ? 'Avg split' : 'Climbing', kind === 'row' ? U.pace(me.d / Math.max(1, time))[0] : fmtU(U.elev(a.climb)))}${T('Training load', a.tss + ' TSS')}</div>
+    ${pr ? `<p class="note" style="color:var(--ink);background:#ff5a3630">New personal record: ${fmtTime(time, true)}${prev ? ` (${(prev.time - time).toFixed(1)} s faster)` : ''}</p>` : prev && finishedCourse ? `<p class="note">Record ${fmtTime(prev.time, true)} · you were ${(time - prev.time).toFixed(1)} s slower</p>` : ''}
+    ${testRes ? `<p class="note" style="color:var(--ink)">${esc(testRes.note)}</p>` : ''}
+    ${planNote ? `<p class="note">${esc(planNote)}</p>` : ''}
+    <div class="grid g3">${T('Time', fmtTime(time))}${T('Distance', fmtU(U.dist(dist)))}${T('Avg power', a.avgP + ' W')}${T('Normalised', a.np + ' W')}${T('Max power', a.maxP + ' W')}${T('Avg HR', (a.avgHR || '—') + ' bpm')}${T('Energy', fmtU(U.energy(me.kcal)))}${T(kind === 'row' ? 'Avg split' : 'Climbing', kind === 'row' ? U.pace(dist / Math.max(1, time))[0] : fmtU(U.elev(a.climb)))}${T('Training load', a.tss + ' TSS')}</div>
     ${R.t > 60 ? `<p class="note">+${xp} XP${after > before ? ` · Level ${after}!` : ''}${newC.length ? ` · Unlocked: ${newC.map(x => esc(x.name)).join(', ')}` : ''}</p>` : ''}
     ${svgLines([{ n: 'W', c: '#ff5a36', v: downs(R.rec.map(x => x.p), 150) }, ...(R.rec.some(x => x.hr) ? [{ n: 'bpm', c: '#ff8ab0', v: downs(R.rec.map(x => x.hr), 150) }] : [])], null, 150)}
     <div class="row" style="margin-top:14px"><button class="btn pri" id="fx">Done</button><button class="btn" id="fa">Ride it again</button></div>`, b => {
