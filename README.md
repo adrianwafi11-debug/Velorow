@@ -1,3 +1,5 @@
 # VeloRow
 
-Indoor cycling and rowing training app. Open the site in Chrome on Android and choose Install app.
+3D indoor cycling and rowing training app. Connects to a Wattbike / smart trainer, rowing machine (FTMS, Concept2 PM5) and heart-rate strap over Bluetooth.
+
+**Install on Android:** open https://adrianwafi11-debug.github.io/velorow/ in Chrome, then ⋮ → Install app.

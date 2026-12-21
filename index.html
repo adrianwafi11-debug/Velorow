@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="theme-color" content="#14161a">
+<title>VeloRow</title>
+<meta name="claude:search" content="VeloRow is a 3D indoor cycling and rowing training app, like Zwift or Rouvy for both a smart bike and a rowing machine. You connect a Wattbike, smart trainer, rower or heart-rate strap over Bluetooth and ride or row real courses against AI rivals, with hills and waves that change the effort. Real courses are rebuilt from map data with real hills and aerial photos, and the riders, bikes, boats and trees are modelled in Blender. It has training plans, fitness tests, challenges, personal records, detailed stats and a garage for kit colours.">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@75..125,500..800&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light;--bg:#e9e6df;--panel:rgba(250,249,246,.95);--panel2:#ffffff;--line:rgba(20,22,26,.1);--ink:#14161a;--mute:#5d636b;--acc:#ff4b2b;--acc2:#0a8fb5;--good:#1f9d5c;--warn:#d99a00;--r:18px;--disp:'Archivo','Arial Narrow',sans-serif}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;overflow:hidden;background:var(--bg);color:var(--ink);font:15px/1.5 Inter,system-ui,sans-serif}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer;border:0;background:none}
+:focus-visible{outline:2px solid var(--acc2);outline-offset:2px}
+h1,h2,h3{font-family:var(--disp);font-weight:800;font-stretch:88%;line-height:1.02;margin:0;letter-spacing:-.01em}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+<link rel="manifest" href="manifest.webmanifest"><link rel="icon" href="assets/icon-192.png"><link rel="apple-touch-icon" href="assets/icon-512.png">
+<script>if ('serviceWorker' in navigator) addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));</script>
+</head>
+<body>
+<style>
+#gl{position:fixed;inset:0;width:100%;height:100%;display:block;background:#a9b9c6}
+#boot{position:fixed;inset:0;display:grid;place-items:center;background:rgba(233,230,223,.94);backdrop-filter:blur(8px);z-index:50;transition:opacity .5s}
+#boot.gone{opacity:0;pointer-events:none}
+#boot h1{font-size:64px}#boot h1 b{color:var(--acc)}#boot p{color:var(--mute);text-align:center;margin:8px 0 0}
+.bar{height:4px;width:260px;background:#14161a18;border-radius:4px;overflow:hidden;margin:18px auto 0}.bar i{display:block;height:100%;width:8%;background:var(--acc);transition:width .3s}
+</style>
+<canvas id="gl"></canvas>
+<div id="boot"><div><h1>Velo<b>Row</b></h1><p id="bootMsg">Loading the 3D engine…</p><div class="bar"><i id="bootBar"></i></div></div></div>
+
+<style>
+#ui{position:fixed;inset:0;pointer-events:none;z-index:5}
+#ui>*{pointer-events:auto}
+.brand{position:fixed;top:18px;left:22px;font-family:var(--disp);font-size:30px;font-weight:800;font-stretch:110%;letter-spacing:-.02em;color:#fff;text-shadow:0 2px 16px #0007;pointer-events:none}.brand b{color:var(--acc)}
+nav{position:fixed;top:14px;left:50%;transform:translateX(-50%);display:flex;gap:2px;background:var(--panel);backdrop-filter:blur(14px);border-radius:999px;padding:5px;box-shadow:0 8px 30px #0003}
+nav button{display:flex;align-items:center;gap:7px;padding:0 15px;height:40px;border-radius:999px;color:var(--mute);font-size:14px;font-weight:600}
+nav button svg{width:18px;height:18px}
+nav button.on{background:var(--ink);color:#fff}nav button:hover:not(.on){background:#14161a0d;color:var(--ink)}
+nav .grow{width:8px}
+#panel{position:fixed;left:22px;top:76px;bottom:22px;width:min(560px,calc(100vw - 44px));background:var(--panel);backdrop-filter:blur(18px);border-radius:var(--r);overflow:auto;padding:26px 26px 34px;box-shadow:0 18px 60px #0003}
+#panel.wide{width:min(1000px,calc(100vw - 44px))}
+#panel.min{width:min(420px,calc(100vw - 44px))}
+.lvl{position:fixed;top:14px;right:18px;display:flex;gap:10px;align-items:center;background:var(--panel);border-radius:999px;padding:5px 14px 5px 5px;font-size:13px;font-weight:600;box-shadow:0 8px 30px #0003}
+.lvl .badge{width:30px;height:30px;border-radius:50%;background:var(--acc);color:#fff;display:grid;place-items:center;font-family:var(--disp);font-weight:800;font-size:16px}
+.lvl .xp{width:90px;height:5px;background:#14161a1a;border-radius:5px;overflow:hidden}.lvl .xp i{display:block;height:100%;background:var(--acc)}
+.dev{position:fixed;right:18px;top:62px;display:flex;flex-direction:column;gap:6px;align-items:flex-end}
+.pill{display:inline-flex;align-items:center;gap:7px;padding:7px 12px;border-radius:999px;background:var(--panel);font-size:12.5px;color:var(--mute);font-weight:600;box-shadow:0 6px 20px #0002}
+.pill.ok{color:var(--ink)}.pill i{width:8px;height:8px;border-radius:50%;background:#aaa}.pill.ok i{background:var(--good);box-shadow:0 0 8px var(--good)}
+@media(max-width:900px){nav button span{display:none}nav button{padding:0 12px}}
+@media(max-width:700px){nav{top:auto;bottom:10px;left:10px;right:10px;transform:none;justify-content:space-between;overflow-x:auto}nav .grow{display:none}#panel,#panel.wide,#panel.min{left:10px;right:10px;width:auto;top:62px;bottom:72px}.dev{display:none}.brand{font-size:24px}}
+</style>
+<div id="ui">
+  <div class="brand">Velo<b>Row</b></div>
+  <div class="lvl" id="lvl"></div>
+  <div class="dev" id="devPills"></div>
+  <nav id="nav"></nav>
+  <section id="panel"></section>
+</div>
+
+<style>
+/* shared content styles */
+.k{font-size:12px;color:var(--mute);font-weight:600;letter-spacing:.02em}
+.big{font-family:var(--disp);font-size:44px;font-weight:800;font-stretch:85%;line-height:1}
+.sub{color:var(--mute);margin:6px 0 18px}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:12px}
+.grid.g3{grid-template-columns:repeat(auto-fill,minmax(150px,1fr))}
+.card{background:var(--panel2);border:1px solid var(--line);border-radius:14px;padding:15px;position:relative;text-align:left;display:block;width:100%;box-shadow:0 1px 2px #0000000d}
+button.card:hover{border-color:#14161a40;box-shadow:0 8px 22px #0000001a}
+.card h3{font-size:22px}.card:has(.tag) h3{padding-right:74px}.card p{margin:4px 0 0;color:var(--mute);font-size:13px}
+.card .tag{position:absolute;top:13px;right:13px;font-size:11px;font-weight:600;padding:3px 9px;border-radius:99px;background:#14161a0d;color:var(--mute)}
+.card.lock{opacity:.55}.card .thumb{display:block;width:calc(100% + 30px);height:110px;object-fit:cover;margin:-15px -15px 12px;border-radius:14px 14px 0 0}.hero-img{display:block;width:100%;height:200px;object-fit:cover;border-radius:14px;margin-top:14px}.card .stripe{height:4px;border-radius:4px;margin:-14px -14px 12px;}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:44px;padding:0 20px;border-radius:999px;background:#14161a0f;font-weight:600}
+.btn:hover{background:#14161a1c}.btn.pri{background:var(--acc);color:#fff}.btn.pri:hover{filter:brightness(1.08)}.btn.blue{background:var(--acc2);color:#fff}
+.btn.sm{min-height:34px;padding:0 12px;font-size:13px}
+.seg{display:inline-flex;background:#14161a0d;border-radius:999px;padding:4px;gap:2px;flex-wrap:wrap}
+.seg button{padding:7px 14px;border-radius:999px;color:var(--mute);font-weight:600;font-size:13px;min-height:36px}.seg button.on{background:var(--ink);color:#fff}
+.field{display:grid;grid-template-columns:1fr 1.2fr;gap:10px;align-items:center;padding:9px 0;border-bottom:1px solid var(--line)}
+.field input,.field select{background:#fff;border:1px solid #14161a26;border-radius:9px;padding:9px 10px;font-size:16px;width:100%}
+.field input[type=checkbox]{width:22px;height:22px;justify-self:start;accent-color:var(--acc)}
+.field input[type=range]{padding:0;accent-color:var(--acc)}
+h2.sec{font-size:24px;margin:26px 0 10px}
+.sw{width:34px;height:34px;border-radius:50%;border:2px solid #14161a26}.sw.on{outline:3px solid var(--ink);outline-offset:2px}
+.prog{height:8px;background:#14161a14;border-radius:8px;overflow:hidden}.prog i{display:block;height:100%;background:var(--acc)}
+table{width:100%;border-collapse:collapse;font-size:13.5px}th,td{padding:8px 6px;border-bottom:1px solid var(--line);text-align:left}th{color:var(--mute);font-weight:600;font-size:12px}
+.scroll{overflow-x:auto}
+.stat{background:var(--panel2);border:1px solid var(--line);border-radius:14px;padding:12px 14px}.stat b{display:block;font-family:var(--disp);font-weight:800;font-stretch:90%;font-size:30px;line-height:1.05}.stat span{font-size:12px;color:var(--mute)}
+.chart{width:100%;height:180px;display:block}
+.note{font-size:13px;color:var(--mute);background:#14161a0a;border-radius:10px;padding:10px 12px;margin:12px 0}
+.hero h1{font-size:52px;font-stretch:80%}.hero p{color:#3b4047;max-width:52ch}
+.tabs{display:flex;gap:6px;flex-wrap:wrap;margin:10px 0 16px}
+details{border-bottom:1px solid var(--line);padding:6px 0}summary{cursor:pointer;padding:8px 0;font-weight:600}
+.wk{display:grid;gap:8px;margin:6px 0 12px}.sess{display:flex;align-items:center;gap:12px;background:var(--panel2);border-radius:10px;padding:10px 12px;border:1px solid var(--line)}
+.sess .dot{width:24px;height:24px;border-radius:50%;border:2px solid #14161a40;color:#fff;display:grid;place-items:center;font-size:13px;flex:none}.sess.done .dot{background:var(--good);border-color:var(--good)}
+.sess .t{flex:1}.sess .t b{display:block}.sess .t span{font-size:12.5px;color:var(--mute)}
+</style>
+
+<style>
+/* ride HUD */
+#hud{position:fixed;inset:0;pointer-events:none;z-index:6;display:none;--panel:rgba(12,14,18,.78);--panel2:#1b1e24;--ink:#fff;--mute:#a7adb5;--line:rgba(255,255,255,.1);color:#fff}
+#hud.on{display:block}
+#hud>*:not(.top),#hud .top>*:not(.mid),#hud .mid>*{pointer-events:auto}
+/* top strip: buttons | numbers | leaderboard, side by side so nothing ever covers anything else */
+.top{position:absolute;top:12px;left:12px;right:12px;display:flex;gap:12px;align-items:flex-start;pointer-events:none}
+.ctrl{display:flex;flex-direction:column;gap:6px;flex:none}
+.ctrl .btn{background:var(--panel);border:1px solid var(--line);backdrop-filter:blur(10px);color:#fff;justify-content:flex-start}
+.mid{flex:1;display:flex;flex-direction:column;align-items:center;gap:8px}
+.tiles{display:flex;gap:6px;flex-wrap:wrap;justify-content:center;max-width:100%}
+.tile{background:var(--panel);backdrop-filter:blur(10px);border:1px solid var(--line);border-radius:12px;padding:6px 10px 7px;min-width:80px;text-align:center}
+.tile .k{display:block;font-size:10.5px;text-transform:none;white-space:nowrap}.tile .v{font-family:var(--disp);font-size:30px;font-weight:800;font-stretch:85%;line-height:1}.tile .u{font-size:12px;color:var(--mute);margin-left:3px}
+.tile.power{min-width:120px;border-bottom:4px solid var(--z,#888)}
+.tile .tg{font-size:11.5px;color:var(--mute)}
+.board{flex:none;width:220px;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:8px;font-size:13px}
+.board div{display:grid;grid-template-columns:20px 1fr auto;gap:6px;align-items:center;padding:4px 6px;border-radius:7px}
+.board div.me{background:var(--acc);color:#fff}.board div.gh{color:#bcd}.board i{width:10px;height:10px;border-radius:50%;display:inline-block;margin-right:6px}
+.msg{background:var(--acc);color:#fff;font-weight:600;padding:8px 16px;border-radius:999px;opacity:0;transition:opacity .4s;pointer-events:none!important;white-space:nowrap}.msg.on{opacity:1}
+.prof{position:absolute;left:12px;right:12px;bottom:12px;height:78px;background:var(--panel);border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.prof svg{width:100%;height:100%;display:block}
+/* bottom strip: power slider on the left, workout bar in the space to its right */
+.wbar{position:absolute;left:max(244px,calc(50% - 320px));right:max(12px,calc(50% - 320px));bottom:100px;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:10px 14px;display:none}
+.wbar.on{display:block}.wbar .row{justify-content:space-between}.wbar .big{font-size:30px}
+.wsteps{display:flex;height:34px;align-items:flex-end;gap:1px;margin-top:8px}.wsteps i{display:block;background:#ffffff30;border-radius:2px 2px 0 0}.wsteps i.now{background:var(--acc)}.wsteps i.done{background:#ffffff60}
+.sim{position:absolute;left:12px;bottom:100px;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:10px 12px;width:220px;font-size:12.5px;display:none}
+.sim.on{display:block}.sim input{width:100%;accent-color:var(--acc)}
+.cd{position:absolute;inset:0;display:none;place-items:center;font-family:var(--disp);font-size:160px;font-weight:700;text-shadow:0 6px 40px #000a;pointer-events:none}.cd.on{display:grid}
+@media(max-width:1100px){.tile{min-width:70px;padding:5px 8px 6px}.tile .v{font-size:26px}.tile.power{min-width:104px}.board{width:190px;font-size:12px}}
+@media(max-width:700px){.top{top:8px;left:8px;right:8px;flex-direction:column;gap:6px}.ctrl{flex-direction:row;flex-wrap:wrap;width:100%}.ctrl .btn{height:34px;padding:0 12px;font-size:13px}.mid{width:100%}
+.tiles{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;width:100%}
+.tile,.tile.power{min-width:0;padding:3px 4px 4px;border-radius:9px}.tile .k{font-size:9.5px;overflow:hidden;text-overflow:ellipsis}.tile .v{font-size:20px}.tile .u{font-size:10px;margin-left:1px}.tile .tg{font-size:9.5px}.tile.power{border-bottom-width:3px}
+.board{display:none!important}.sim{bottom:82px;left:8px;width:170px;padding:7px 9px}.wbar{left:8px;right:8px;bottom:150px}.prof{left:8px;right:8px;bottom:8px;height:64px}}
+@media(max-height:500px) and (min-width:701px){.top{top:8px;left:8px;right:8px;gap:8px}.ctrl{flex-direction:row;flex-wrap:wrap;max-width:200px;gap:4px}.ctrl .btn{height:30px;padding:0 9px;font-size:12px}
+.tiles{justify-content:flex-end;gap:4px}.mid{align-items:flex-end}
+.tile,.tile.power{min-width:56px;padding:2px 6px 3px}.tile .k{font-size:9px}.tile .v{font-size:17px}.tile .u{font-size:10px}.tile .tg{display:none}
+.board{display:none!important}.sim{bottom:58px;left:8px;width:160px;padding:5px 8px;font-size:11.5px}.wbar{left:180px;right:8px;bottom:58px;padding:6px 10px}.wbar .big{font-size:20px}.wsteps{height:20px}.prof{left:8px;right:8px;bottom:6px;height:46px}}
+@media(pointer:coarse){.sim .k{display:none}}
+</style>
+<div id="hud">
+  <div class="top">
+    <div class="ctrl"><button class="btn sm" id="hPause">Pause</button><button class="btn sm" id="hCam">Camera</button><button class="btn sm" id="hEnd">End</button><button class="btn sm" id="hFull">Full screen</button></div>
+    <div class="mid"><div class="tiles" id="tiles"></div><div class="msg" id="msg"></div></div>
+    <div class="board" id="board"></div>
+  </div>
+  <div class="wbar" id="wbar"></div>
+  <div class="sim" id="sim"></div>
+  <div class="prof" id="prof"></div>
+  <div class="cd" id="cd"></div>
+</div>
+
+<style>
+#modal{position:fixed;inset:0;background:#0009;display:none;place-items:center;z-index:20;padding:16px}
+#modal.on{display:grid}
+#modal .box{background:#faf9f6;color:var(--ink);border-radius:20px;box-shadow:0 30px 80px #0005;max-width:760px;width:100%;max-height:calc(100vh - 32px);overflow:auto;padding:22px}
+</style>
+<div id="modal"><div class="box" id="mbox"></div></div>
+
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
+<script type="module" src="./js/app.js"></script>
+</body>
+</html>
